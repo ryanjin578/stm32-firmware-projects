@@ -31,8 +31,14 @@ static void tim2_init(void) {
 }
 
 void TIM2_IRQHandler(void) {
+	static uint32_t irq_cnt = 0;
 	TIM2->SR = ~TIM_SR_UIF;
 	GPIOA->ODR ^= GPIO_ODR_OD5;
+	irq_cnt++;
+
+	if (irq_cnt == 10) {
+		TIM2->PSC = 11999;
+	}
 }
 
 int main(void) {
