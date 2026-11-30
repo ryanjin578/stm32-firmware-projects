@@ -38,6 +38,7 @@ void TIM2_IRQHandler(void) {
 
 	if (irq_cnt == 10) {
 		TIM2->PSC = 11999;
+		TIM2->EGR = TIM_EGR_UG;
 	}
 }
 
