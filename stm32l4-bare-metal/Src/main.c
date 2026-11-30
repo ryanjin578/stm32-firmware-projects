@@ -20,14 +20,14 @@
 #include "stm32l476xx.h"
 
 static void tim2_init(void) {
-	RCC->APB1ENR1 |= RCC_APB1ENR1_TIM2EN;
+	RCC->APB1ENR1 |= RCC_APB1ENR1_TIM2EN;			// clock enable
 	TIM2->PSC = 3999U;
 	TIM2->ARR = 999U;
 	TIM2->EGR = TIM_EGR_UG;							// force update event
 	TIM2->SR = ~TIM_SR_UIF;
 	TIM2->DIER |= TIM_DIER_UIE;						// update interrupt enable
 	NVIC_EnableIRQ(TIM2_IRQn);
-	TIM2->CR1 |= TIM_CR1_CEN;
+	TIM2->CR1 |= TIM_CR1_CEN;						// counter enable
 }
 
 void TIM2_IRQHandler(void) {

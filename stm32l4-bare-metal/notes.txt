@@ -99,24 +99,39 @@
 
     f3 (tim2) -> systick can at most run one period, if we need multiple periods at once we use timx
 	UEV -> update event -> rollover event when counter hits upper limit
-	UIF -> update flag -> set when rollover event occurs, cleared by software
+	UIF -> update flag -> set when rollover event occurs, cleared by software 
+	UIE -> enable -> lets UIF send an IRQ
 
     registers
 	preload (copy) -> handles writes while keeping another copy running, copied into shadow
 			  at next UEV
 
-	PSC (prescaler) -> how fast the counter ticks
+	PSC (prescaler, preloaded) -> how fast the counter ticks
 	    f_tick = f_clk / (PSC + 1)
 
-	ARR (auto reload register) -> how high the counter goes before wrapping
-	    a) CNT counts starting from 0
-	    b) hits ARR
-	    c) resets to 0
-	    d) fires update event (interrupt flag UIF)
+	ARR (auto reload register, not preloaded) -> how high the counter goes before wrapping
 	    period = ARR + 1 ticks
 
 	combined -> f_update = f_clk / ((PSC + 1) (ARR +  1))	
 		    (PSC + 1)(ARR + 1) = f_clk / f_interrupt
+
+	TIM2 interrupt chain
+	    1) CNT reaches ARR and rolls over to 0
+	    2) update event (UEV)
+	    3) UIF set to 1
+	        *stays 1 until software clears it
+	    4) TIM2 sends IRQ to NVIC
+	        *only if UIE = 1
+	    5) CPU jumps to TIM2_IRQHandler
+	        *only if NVIC has TIM2 enabled
+	    6) handler clears UIF
+	    7) handler toggles LED
+	    8) CPU returns to main
+
+	peripheral registers only accept writes while RCC is feeding that peripheral a clock
+	otherwise, writes are silently ignored
+
+
 
 
 6) interrupts
@@ -129,10 +144,26 @@
     *when flag AND enable are both 1, request wire goes high and NVIC interrupts CPU
 
     vector table -> an array of 32 bit addresses at the start of flash
-	when exception or interrupt occurs, CPU reads table and jumps to specific address
+	when exception occurs, CPU reads exception's vector and jumps to specific address where the handler lives
 
-	.weak -> marks symbol as replaceable
+	exception types
+	    interrupts -> hardware outside instruction stream (async)
+	    faults -> instruction executed went wrong (sync)
+	    software triggered
+	    reset
+
+	.weak -> default definition, marks symbol as replaceable
+		 if C code defines a function with the same name, that function definition overrides a weak assembler directive
 	.thumb_set -> points to Default_Handler address (infinite loop) unless something replaces it
+		      helps deal with interrupts with no handler (easy to spot on debugger)
+
+    NVIC (nested vectored interrupt controller) -> decides which interrupt the CPU runs and when (PM0214)
+	*interrupt vector table
+
+    exception entry + exit
+	entry -> CPU saves what main was working on to RAM, jumps to handler
+	handler runs
+	exit -> CPU automatically restores what it saved, main continues where it left off
 
 
 
@@ -155,6 +186,26 @@
 		}
 	    }
 	}
+
+    PC13 -> B1 (blue user button)
+
+    EXTI -> peripheral that watches pin levels and raises IRQ on an edge
+
+    SYSCFG (mux selector) -> picks which port feeds each EXTI line (ex. PA13, PB13, PC13 where PA, PB, PC are ports)
+	SYSCFG's EXTICR registers hold the select bits that set it
+	pin number fixes EXTI line and SYSCFG picks the port 
+
+    Full press flow (B1 -> handler)
+	1. Press B1: PC13 drops from 3.3 V to 0 V.
+      	2. PC13's digital input buffer (Schmitt trigger) outputs 0.
+     	   Only works in input mode (MODER = 00). Analog mode (11, reset value)
+           turns the buffer off and holds its output at 0, so the press never
+           reaches EXTI.
+  	3. Mux 13 (select = SYSCFG->EXTICR[3] bits 7:4 = 0010, port C) passes
+           PC13 to EXTI line 13. Pin number fixes the line; SYSCFG picks the port.
+  	4. EXTI sees a 1->0 edge. FTSR1 bit 13 = 1, so it sets PR1 bit 13.
+  	5. IMR1 bit 13 = 1, so EXTI sends the request to NVIC IRQ 40.
+  	6. NVIC has IRQ 40 enabled, so the CPU runs EXTI15_10_IRQHandler.
 
 
 general:
@@ -193,5 +244,31 @@ general:
     | rs     | returns current value     | 1 sets the bit, 0 no effect      |
     | Res.   | reserved                  | keep at reset value              |
     +--------+---------------------------+----------------------------------+
+
+    Register types
+    +---------+--------------------------+-------------+----------+------------------------------+
+    | Type    | Meaning                  | Examples    | RMW ok?  | How to change                |
+    +---------+--------------------------+-------------+----------+------------------------------+
+    | Control | configures peripheral,   | APB1ENR1,   | yes      | 1 bit: |= set, &= ~ clear    |
+    |         | only software changes it | MODER, CR1, |          | field: &= ~MASK, then        |
+    |         |                          | DIER        |          | |= new value                 |
+    +---------+--------------------------+-------------+----------+------------------------------+
+    | Status  | flags set by hardware,   | TIM2 SR,    | NO       | per access code:             |
+    |         | cleared by software      | EXTI PR1    |          | rc_w0: 0 to bit, 1 elsewhere |
+    |         |                          |             |          | rc_w1: 1 to bit, 0 elsewhere |
+    |         |                          |             |          | rc_r: cleared by reading     |
+    +---------+--------------------------+-------------+----------+------------------------------+
+    | Data    | value going in/out,      | ODR, IDR,   | 1 writer | = whole value                |
+    |         | or a number setting      | CNT, PSC,   | only     | r (read-only): never write   |
+    |         |                          | ARR         |          | reads/writes may have side   |
+    |         |                          |             |          | effects                      |
+    +---------+--------------------------+-------------+----------+------------------------------+
+    | Command | writing 1 triggers an    | EGR, BSRR   | NO       | = direct write               |
+    |         | action, write-only       |             |          | 1 = trigger, 0 = no effect   |
+    +---------+--------------------------+-------------+----------+------------------------------+
+
+    RMW is risky when: hardware can change bits, the register is write-only,
+    or an ISR also writes it.
+    Always check the bit's access code in the reference manual.
    
 
