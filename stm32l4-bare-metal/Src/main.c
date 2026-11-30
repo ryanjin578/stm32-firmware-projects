@@ -19,14 +19,6 @@
 #include <stdint.h>
 #include "stm32l476xx.h"
 
-#define SYSCLK_HZ 4000000U
-
-static volatile uint32_t ms_ticks = 0;
-
-void SysTick_Handler(void) {
-    ms_ticks++;
-}
-
 static void tim2_init(void) {
 	RCC->APB1ENR1 |= RCC_APB1ENR1_TIM2EN;
 	TIM2->PSC = 3999U;
@@ -39,10 +31,8 @@ static void tim2_init(void) {
 }
 
 void TIM2_IRQHandler(void) {
-	if (TIM2->SR & TIM_SR_UIF) {
-		TIM2->SR = ~TIM_SR_UIF;
-		GPIOA->ODR ^= GPIO_ODR_OD5;
-	}
+	TIM2->SR = ~TIM_SR_UIF;
+	GPIOA->ODR ^= GPIO_ODR_OD5;
 }
 
 int main(void) {
@@ -51,7 +41,6 @@ int main(void) {
 	GPIOA->MODER &= ~GPIO_MODER_MODE5;
 	GPIOA->MODER |= GPIO_MODER_MODE5_0;
 
-	SysTick_Config(SYSCLK_HZ / 1000U);
 	tim2_init();
 
 	while (1) {
